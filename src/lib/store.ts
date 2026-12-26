@@ -15,7 +15,7 @@ import {
   ensureFirebaseAdminSession,
   friendlyAuthError,
 } from "./firebase-auth";
-import { isFirebaseConfigured } from "./firebase";
+import { isFirebaseConfigured } from "./firebase-config";
 import { useSupabaseBackend } from "./supabase";
 import { CONFIRM_EMAIL, ensureSupabaseAdminSession } from "./supabase-auth";
 import { trackEvent } from "./activity-tracker";

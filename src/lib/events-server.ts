@@ -28,6 +28,12 @@ interface EventFeedRow {
   type: string | null;
   location: string | null;
   published: boolean | null;
+  image: string | null;
+  capacity: number | null;
+  link: string | null;
+  link_label: string | null;
+  lat: number | null;
+  lng: number | null;
 }
 
 async function loadFromSupabase(): Promise<CalendarEvent[]> {
@@ -37,7 +43,7 @@ async function loadFromSupabase(): Promise<CalendarEvent[]> {
     const { data, error } = await sb
       .from("events")
       .select(
-        "id, title, description, date, end_date, start_time, end_time, type, location, published",
+        "id, title, description, date, end_date, start_time, end_time, type, location, published, image, capacity, link, link_label, lat, lng",
       )
       .limit(500);
     if (error || !data) return [];
@@ -53,6 +59,13 @@ async function loadFromSupabase(): Promise<CalendarEvent[]> {
         endTime: r.end_time || undefined,
         type: (r.type ?? "social") as CalendarEvent["type"],
         location: r.location ?? "",
+        image: r.image || undefined,
+        capacity: r.capacity ?? undefined,
+        link: r.link || undefined,
+        linkLabel: r.link_label || undefined,
+        lat: r.lat ?? undefined,
+        lng: r.lng ?? undefined,
+        published: r.published ?? undefined,
       }))
       .filter((e) => e.date);
   } catch (err) {

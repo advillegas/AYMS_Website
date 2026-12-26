@@ -14,10 +14,10 @@
  * `images.minimumCacheTTL` (31 days — see next.config.ts). Per-visitor
  * egress becomes per-month egress.
  *
- * Safety: only the storage hosts below (which must stay in sync with
- * `images.remotePatterns` in next.config.ts) are ever optimized. data:/blob:
- * previews, local /public assets, GIPHY, and arbitrary pasted URLs pass
- * through untouched, so nothing can 400 at the optimizer.
+ * Safety: storage hosts below (which must stay in sync with
+ * `images.remotePatterns` in next.config.ts) and local raster files under
+ * /public are optimized. data:/blob: previews, SVGs, GIPHY, and arbitrary
+ * pasted URLs pass through untouched, so nothing can 400 at the optimizer.
  */
 
 import { getImageProps } from "next/image";
@@ -44,13 +44,20 @@ const OPTIMIZABLE_HOSTS: ReadonlySet<string> = new Set(
   ].filter((h): h is string => Boolean(h)),
 );
 
+const LOCAL_RASTER = /\.(png|jpe?g|webp|avif|gif)$/i;
+
 /**
- * True when `src` is an https URL on a storage host we optimize. Use as
- * `unoptimized={!isOptimizableImageUrl(src)}` on next/image so uploaded
- * photos get optimized while everything else keeps its current behavior.
+ * True when `src` can go through Next/Vercel image optimization: an https
+ * URL on a storage host we allow, or a local /public raster. Use as
+ * `unoptimized={!isOptimizableImageUrl(src)}` on next/image.
  */
 export function isOptimizableImageUrl(src: unknown): src is string {
-  if (typeof src !== "string" || !src.startsWith("https://")) return false;
+  if (typeof src !== "string" || !src) return false;
+  if (src.startsWith("/") && !src.startsWith("//")) {
+    const path = src.split("?")[0] ?? src;
+    return LOCAL_RASTER.test(path);
+  }
+  if (!src.startsWith("https://")) return false;
   const host = hostOf(src);
   return host !== null && OPTIMIZABLE_HOSTS.has(host);
 }

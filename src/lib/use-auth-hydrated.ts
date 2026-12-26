@@ -1,15 +1,10 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { onAuthStateChanged } from "firebase/auth";
 import { useAuth, type User } from "./store";
-import {
-  getAuthInstance,
-  isFirebaseConfigured,
-} from "./firebase";
+import { isFirebaseConfigured } from "./firebase-config";
 import { useSupabaseBackend, getSupabase } from "./supabase";
 import { onSupabaseAuthChange } from "./supabase-auth";
-import { readUserProfile, upsertUserProfile } from "./firebase-auth";
 
 /**
  * Whether the persisted Zustand auth state has finished hydrating
@@ -271,61 +266,75 @@ export function useFirebaseAuthSync(): void {
       });
     }
     if (!isFirebaseConfigured) return;
-    const auth = getAuthInstance();
-    if (!auth) return;
+    let cancelled = false;
+    let unsub: (() => void) | undefined;
+    void (async () => {
+      const [{ onAuthStateChanged }, { getAuthInstance }, { readUserProfile, upsertUserProfile }] =
+        await Promise.all([
+          import("firebase/auth"),
+          import("./firebase"),
+          import("./firebase-auth"),
+        ]);
+      if (cancelled) return;
+      const auth = getAuthInstance();
+      if (!auth) return;
 
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      const state = useAuth.getState();
-      if (!fbUser) {
-        // Firebase says we're signed out. Mirror into Zustand UNLESS
-        // the current Zustand user is non-Firebase (e.g. the legacy
-        // server-side admin login, which has id "admin"). We don't
-        // want a "user is null in Firebase" event to log out the
-        // admin who never used Firebase Auth in the first place.
-        if (state.user && !isBackendUserId(state.user.id)) return;
-        if (state.isAuthenticated || state.user) {
-          useAuth.setState({ user: null, isAuthenticated: false });
+      unsub = onAuthStateChanged(auth, async (fbUser) => {
+        const state = useAuth.getState();
+        if (!fbUser) {
+          // Firebase says we're signed out. Mirror into Zustand UNLESS
+          // the current Zustand user is non-Firebase (e.g. the legacy
+          // server-side admin login, which has id "admin"). We don't
+          // want a "user is null in Firebase" event to log out the
+          // admin who never used Firebase Auth in the first place.
+          if (state.user && !isBackendUserId(state.user.id)) return;
+          if (state.isAuthenticated || state.user) {
+            useAuth.setState({ user: null, isAuthenticated: false });
+          }
+          return;
         }
-        return;
-      }
-      // The legacy server-side admin (id "admin") keeps its store identity
-      // even though a Firebase session runs under the admin@amigasymassocial.com
-      // account. That session exists ONLY to authorise Firestore writes —
-      // it must not replace the app's admin profile, because the roles
-      // store keys admin permissions off the literal id "admin".
-      if (state.user?.id === "admin") return;
-      // Firebase says we're signed in. If Zustand already has the
-      // same uid, don't clobber - the rest of the app may have
-      // already loaded extra fields that aren't in Firebase yet.
-      if (state.user?.id === fbUser.uid && state.isAuthenticated) return;
+        // The legacy server-side admin (id "admin") keeps its store identity
+        // even though a Firebase session runs under the admin@amigasymassocial.com
+        // account. That session exists ONLY to authorise Firestore writes —
+        // it must not replace the app's admin profile, because the roles
+        // store keys admin permissions off the literal id "admin".
+        if (state.user?.id === "admin") return;
+        // Firebase says we're signed in. If Zustand already has the
+        // same uid, don't clobber - the rest of the app may have
+        // already loaded extra fields that aren't in Firebase yet.
+        if (state.user?.id === fbUser.uid && state.isAuthenticated) return;
 
-      try {
-        const profile = await readUserProfile(fbUser.uid);
-        const today = new Date().toISOString().split("T")[0];
-        const restored: User = {
-          id: fbUser.uid,
-          name:
-            profile?.name ||
-            fbUser.displayName ||
-            fbUser.email?.split("@")[0] ||
-            "Amiga",
-          email: profile?.email || fbUser.email || "",
-          avatar: profile?.avatar ?? fbUser.photoURL ?? "",
-          bio: profile?.bio ?? "New amiga!",
-          location: profile?.location ?? "",
-          joinedDate: profile?.joinedDate ?? today,
-          role: profile?.role ?? "amiga",
-          nameDisplay: profile?.nameDisplay ?? "full",
-        };
-        useAuth.setState({ user: restored, isAuthenticated: true });
-        // Touch lastActiveAt so this device shows online right away.
-        void upsertUserProfile(restored);
-      } catch (e) {
-        console.warn("[auth-sync] couldn't restore Firebase session", e);
-      }
-    });
+        try {
+          const profile = await readUserProfile(fbUser.uid);
+          const today = new Date().toISOString().split("T")[0];
+          const restored: User = {
+            id: fbUser.uid,
+            name:
+              profile?.name ||
+              fbUser.displayName ||
+              fbUser.email?.split("@")[0] ||
+              "Amiga",
+            email: profile?.email || fbUser.email || "",
+            avatar: profile?.avatar ?? fbUser.photoURL ?? "",
+            bio: profile?.bio ?? "New amiga!",
+            location: profile?.location ?? "",
+            joinedDate: profile?.joinedDate ?? today,
+            role: profile?.role ?? "amiga",
+            nameDisplay: profile?.nameDisplay ?? "full",
+          };
+          useAuth.setState({ user: restored, isAuthenticated: true });
+          // Touch lastActiveAt so this device shows online right away.
+          void upsertUserProfile(restored);
+        } catch (e) {
+          console.warn("[auth-sync] couldn't restore Firebase session", e);
+        }
+      });
+    })();
 
-    return () => unsub();
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, []);
 }
 

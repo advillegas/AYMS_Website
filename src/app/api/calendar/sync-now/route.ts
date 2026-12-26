@@ -20,6 +20,7 @@ import {
   resolveAppUserByEmail,
   emailHasPermission,
 } from "@/lib/supabase-verify";
+import { getServiceClient } from "@/lib/supabase-server";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -40,6 +41,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Your session has expired. Please sign in again." },
         { status: 401 },
+      );
+    }
+    if (!getServiceClient()) {
+      return NextResponse.json(
+        {
+          error:
+            "Calendar sync requires server Supabase credentials. Set SUPABASE_SERVICE_ROLE_KEY.",
+        },
+        { status: 503 },
       );
     }
     // auth.uid() ≠ users.id for migrated members — resolve the canonical

@@ -1,18 +1,26 @@
 import type { Metadata } from "next";
+import dynamic from "next/dynamic";
 import { Geist_Mono, Montserrat, Playfair_Display, Cormorant_Garamond, Fraunces } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "sonner";
-import { ChatProvider } from "@/components/chatbot/chat-provider";
 import { ConfirmProvider } from "@/components/ui/confirm-dialog";
-import { ImageCropperProvider } from "@/components/admin/image-cropper";
 import { AuthBootstrap } from "@/components/auth-bootstrap";
 import { ActivityTracker } from "@/components/activity-tracker";
 import { OrganizationJsonLd, WebSiteJsonLd } from "@/components/seo/json-ld";
 import { SiteThemeVars } from "@/components/site-theme-vars";
-import { InlineEditBar } from "@/components/inline/inline-edit-bar";
 import { getPageSeo } from "@/lib/seo-config";
 import "./globals.css";
+
+const ChatProvider = dynamic(() =>
+  import("@/components/chatbot/chat-provider").then((m) => m.ChatProvider),
+);
+const InlineEditBar = dynamic(() =>
+  import("@/components/inline/inline-edit-bar").then((m) => m.InlineEditBar),
+);
+const ImageCropperProvider = dynamic(() =>
+  import("@/components/admin/image-cropper").then((m) => m.ImageCropperProvider),
+);
 
 const montserrat = Montserrat({
   variable: "--font-sans",
@@ -25,6 +33,7 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
   display: "swap",
+  preload: false,
 });
 
 const playfair = Playfair_Display({
@@ -32,6 +41,7 @@ const playfair = Playfair_Display({
   subsets: ["latin"],
   weight: ["500", "600", "700"],
   display: "swap",
+  preload: false,
 });
 
 const cormorant = Cormorant_Garamond({
@@ -40,6 +50,7 @@ const cormorant = Cormorant_Garamond({
   weight: ["300", "400", "500", "600", "700"],
   style: ["italic", "normal"],
   display: "swap",
+  preload: false,
 });
 
 // Editorial-luxe display serif (contemporary high-contrast; PP-Editorial-New
@@ -101,6 +112,7 @@ export async function generateMetadata(): Promise<Metadata> {
   ],
   icons: {
     icon: "/ayms-logo.svg",
+    apple: "/apple-touch-icon.png",
   },
   openGraph: {
     type: "website",

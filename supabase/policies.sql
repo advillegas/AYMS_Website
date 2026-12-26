@@ -39,14 +39,19 @@ begin
 end $$;
 
 -- ============================================================
--- users — public directory (landing page reads while signed out).
+-- users — signed-in member directory only. Marketing pages must never
+-- read this table anonymously (emails, geo, auth ids, private fields).
 -- Self-create as 'amiga' only (no self-escalation; the admin-email
 -- bootstrap and role changes are arbitrated by the users_role_guard /
 -- users_auth_id_guard triggers in schema.sql). Own-row or admin updates.
 -- ============================================================
 drop policy if exists users_select on public.users;
 create policy users_select on public.users
-  for select to anon, authenticated using (true);
+  for select to authenticated using (true);
+
+-- Table-level grants are independent of RLS. Revoke anonymous writes
+-- (and reads) so a missing/misapplied policy cannot leak or mutate rows.
+revoke select, insert, update, delete on public.users from anon;
 
 drop policy if exists users_insert on public.users;
 create policy users_insert on public.users

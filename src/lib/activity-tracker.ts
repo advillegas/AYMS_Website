@@ -37,21 +37,7 @@
  */
 
 import { useEffect, useState } from "react";
-import {
-  addDoc,
-  collection,
-  getCountFromServer,
-  limit as fsLimit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  where,
-  type DocumentData,
-  type FirestoreError,
-  type QueryDocumentSnapshot,
-} from "firebase/firestore";
-import { getDb, isFirebaseConfigured } from "./firebase";
+import { isFirebaseConfigured } from "./firebase-config";
 import { getSupabase, useSupabaseBackend } from "./supabase";
 import { subscribeQuery, tsToIso } from "./supabase-helpers";
 import { useAuth } from "./store";
@@ -137,6 +123,28 @@ function sanitizeMeta(meta?: Record<string, unknown>): Record<string, unknown> {
 /* Write path (fire-and-forget, silent-fail)                           */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Live inspection confirmed `public.activity_events` is not deployed.
+ * After the first missing-table error, stop writing so marketing pages
+ * don't spam PostgREST 404s on every route change.
+ */
+let activityBackendUnavailable = false;
+
+function isMissingActivityTable(error: { code?: string; message?: string }): boolean {
+  const code = error.code ?? "";
+  const message = error.message ?? "";
+  // subscribeQuery only forwards error.message, so also match the usual
+  // PostgREST missing-table wording even when the table name is omitted.
+  return (
+    code === "PGRST205" ||
+    code === "42P01" ||
+    /activity_events/i.test(message) ||
+    /does not exist|could not find|schema cache|relation .* does not exist/i.test(
+      message,
+    )
+  );
+}
+
 function persist(evt: {
   type: string;
   path: string;
@@ -145,6 +153,8 @@ function persist(evt: {
   tsISO: string;
   meta: Record<string, unknown>;
 }): void {
+  if (activityBackendUnavailable) return;
+
   // Supabase — the live production backend.
   if (useSupabaseBackend) {
     const sb = getSupabase();
@@ -160,24 +170,41 @@ function persist(evt: {
         created_at: evt.tsISO,
       })
       .then(({ error }) => {
-        if (error) console.warn("[activity] insert failed", error.message);
+        if (!error) return;
+        if (isMissingActivityTable(error)) {
+          activityBackendUnavailable = true;
+          return;
+        }
+        console.warn("[activity] insert failed", error.message);
       });
     return;
   }
 
-  // Firestore — legacy/secondary path behind the flag.
+  // Firestore — legacy/secondary path behind the flag. Loaded on demand
+  // so marketing pages on the Supabase backend never pull the SDK.
   if (!isFirebaseConfigured) return;
-  const db = getDb();
-  if (!db) return;
-  void addDoc(collection(db, "activityEvents"), {
-    type: evt.type,
-    path: evt.path,
-    userId: evt.userId,
-    sessionId: evt.sessionId,
-    tsISO: evt.tsISO,
-    meta: evt.meta,
-    createdAt: serverTimestamp(),
-  }).catch((err) => console.warn("[activity] write failed", err));
+  void (async () => {
+    try {
+      const [{ addDoc, collection, serverTimestamp }, { getDb }] =
+        await Promise.all([
+          import("firebase/firestore"),
+          import("./firebase"),
+        ]);
+      const db = getDb();
+      if (!db) return;
+      await addDoc(collection(db, "activityEvents"), {
+        type: evt.type,
+        path: evt.path,
+        userId: evt.userId,
+        sessionId: evt.sessionId,
+        tsISO: evt.tsISO,
+        meta: evt.meta,
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.warn("[activity] write failed", err);
+    }
+  })();
 }
 
 /**
@@ -265,12 +292,9 @@ interface ActivityDoc {
   meta?: Record<string, unknown>;
 }
 
-function docToEvent(
-  d: QueryDocumentSnapshot<DocumentData, DocumentData>,
-): ActivityEvent {
-  const data = d.data() as ActivityDoc;
+function docToEvent(id: string, data: ActivityDoc): ActivityEvent {
   return {
-    id: d.id,
+    id,
     type: data.type ?? "unknown",
     path: data.path ?? "",
     userId: data.userId ?? null,
@@ -305,7 +329,11 @@ export function useActivityEvents(
 
   useEffect(() => {
     if (useSupabaseBackend) {
-      return subscribeQuery<ActivityRow>(
+      if (activityBackendUnavailable) {
+        setLoading(false);
+        return;
+      }
+      const unsub = subscribeQuery<ActivityRow>(
         "activity_events",
         (sb) => {
           let q = sb.from("activity_events").select("*");
@@ -325,51 +353,78 @@ export function useActivityEvents(
           setLoading(false);
         },
         (msg) => {
-          console.warn("[activity:sb] query failed", msg);
+          if (isMissingActivityTable({ message: msg })) {
+            activityBackendUnavailable = true;
+            // subscribeQuery polls every 12s; stop immediately so a
+            // missing table cannot keep 404ing while analytics is open.
+            unsub();
+          } else {
+            console.warn("[activity:sb] query failed", msg);
+          }
           setLoading(false);
         },
         userId ? { column: "user_id", value: userId } : undefined,
       );
+      return unsub;
     }
     if (!isFirebaseConfigured) {
       setLoading(false);
       return;
     }
-    const db = getDb();
-    if (!db) {
-      setLoading(false);
-      return;
-    }
-    // Single-field orderBy — auto-indexed. The per-member variant swaps
-    // orderBy for a where (mixing both would need a composite index)
-    // and sorts client-side, matching the house pattern.
-    const q = userId
-      ? query(
-          collection(db, "activityEvents"),
-          where("userId", "==", userId),
-          fsLimit(cap),
-        )
-      : query(
-          collection(db, "activityEvents"),
-          orderBy("tsISO", "desc"),
-          fsLimit(cap),
-        );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        setEvents(
-          snap.docs
-            .map(docToEvent)
-            .sort((a, b) => b.tsISO.localeCompare(a.tsISO)),
-        );
+    let cancelled = false;
+    let unsub: (() => void) | undefined;
+    void (async () => {
+      const [
+        {
+          collection,
+          limit: fsLimit,
+          onSnapshot,
+          orderBy,
+          query,
+          where,
+        },
+        { getDb },
+      ] = await Promise.all([
+        import("firebase/firestore"),
+        import("./firebase"),
+      ]);
+      if (cancelled) return;
+      const db = getDb();
+      if (!db) {
         setLoading(false);
-      },
-      (err: FirestoreError) => {
-        console.warn("[activity] snapshot failed", err);
-        setLoading(false);
-      },
-    );
-    return () => unsub();
+        return;
+      }
+      const q = userId
+        ? query(
+            collection(db, "activityEvents"),
+            where("userId", "==", userId),
+            fsLimit(cap),
+          )
+        : query(
+            collection(db, "activityEvents"),
+            orderBy("tsISO", "desc"),
+            fsLimit(cap),
+          );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          setEvents(
+            snap.docs
+              .map((d) => docToEvent(d.id, d.data() as ActivityDoc))
+              .sort((a, b) => b.tsISO.localeCompare(a.tsISO)),
+          );
+          setLoading(false);
+        },
+        (err) => {
+          console.warn("[activity] snapshot failed", err);
+          setLoading(false);
+        },
+      );
+    })();
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, [cap, userId]);
 
   return {
@@ -416,15 +471,25 @@ export function useMemberMessageCount(userId: string | null): number | null {
     }
 
     if (!isFirebaseConfigured) return;
-    const db = getDb();
-    if (!db) return;
-    void getCountFromServer(
-      query(collection(db, "messages"), where("userId", "==", userId)),
-    )
-      .then((snap) => {
+    void (async () => {
+      try {
+        const [
+          { collection, getCountFromServer, query, where },
+          { getDb },
+        ] = await Promise.all([
+          import("firebase/firestore"),
+          import("./firebase"),
+        ]);
+        const db = getDb();
+        if (!db || cancelled) return;
+        const snap = await getCountFromServer(
+          query(collection(db, "messages"), where("userId", "==", userId)),
+        );
         if (!cancelled) setState({ uid: userId, value: snap.data().count });
-      })
-      .catch((err) => console.warn("[activity] message count failed", err));
+      } catch (err) {
+        console.warn("[activity] message count failed", err);
+      }
+    })();
     return () => {
       cancelled = true;
     };

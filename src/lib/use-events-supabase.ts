@@ -11,6 +11,7 @@ import { getSupabase } from "./supabase";
 import { subscribeQuery, tsToIso } from "./supabase-helpers";
 import { ensureSupabaseSession } from "./ensure-session";
 import { type CalendarEvent } from "./events-data";
+import { createLiveStore } from "./live-store";
 import type {
   EventType,
   FirestoreEvent,
@@ -160,32 +161,43 @@ async function suppressSyncUidSupabase(
   }
 }
 
+const eventsStore = createLiveStore<FirestoreEvent[]>([]);
+
+/** Seed the shared events cache from a Server Component payload. */
+export function primeEvents(events: FirestoreEvent[] | CalendarEvent[]): void {
+  if (events.length) eventsStore.prime(events as FirestoreEvent[]);
+}
+
 export function useEventsSupabase(): UseEventsResult {
-  const [events, setEvents] = useState<FirestoreEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initial = eventsStore.get();
+  const [events, setEvents] = useState<FirestoreEvent[]>(initial.value);
+  const [loading, setLoading] = useState(initial.loading);
 
   useEffect(() => {
-    const unsub = subscribeQuery<EventRow>(
-      "events",
-      (sb) => sb.from("events").select("*").limit(500),
-      (rows) => {
-        setEvents(
-          rows
-            .map(rowToEvent)
-            .filter((e) => e.date)
-            .sort((a, b) => a.date.localeCompare(b.date)),
-        );
-        setLoading(false);
-      },
-      (msg) => {
-        // The database is the only source of truth — an error renders an
-        // empty list, never phantom placeholder events.
-        console.warn("[events:sb] query failed", msg);
-        setEvents([]);
-        setLoading(false);
-      },
+    return eventsStore.subscribe((value, nextLoading) => {
+      setEvents(value);
+      setLoading(nextLoading);
+    }, () =>
+      subscribeQuery<EventRow>(
+        "events",
+        (sb) => sb.from("events").select("*").limit(500),
+        (rows) => {
+          eventsStore.set(
+            rows
+              .map(rowToEvent)
+              .filter((e) => e.date)
+              .sort((a, b) => a.date.localeCompare(b.date)),
+            false,
+          );
+        },
+        (msg) => {
+          // The database is the only source of truth — an error renders an
+          // empty list, never phantom placeholder events.
+          console.warn("[events:sb] query failed", msg);
+          eventsStore.set([], false);
+        },
+      ),
     );
-    return unsub;
   }, []);
 
   const addEvent = useCallback(

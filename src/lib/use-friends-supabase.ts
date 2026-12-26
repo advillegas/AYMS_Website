@@ -5,7 +5,7 @@
  * Delegated to from use-friends.ts when useSupabaseBackend is on.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { getSupabase } from "./supabase";
 import { subscribeQuery, tsToIso, nowIso } from "./supabase-helpers";
 import { useAuth } from "./store";
@@ -38,34 +38,119 @@ function rowToFriendship(r: FriendshipRow): Friendship {
   };
 }
 
+/**
+ * One friendships subscription per signed-in user. MemberRow mounts
+ * useRelationship + useFriendIdSet for every visible member, and each of
+ * those used to call useFriendships — 1,000+ REST polls on desktop.
+ */
+type FriendshipsSnap = {
+  userId: string | null;
+  friendships: Friendship[];
+  loading: boolean;
+  error: string | null;
+};
+
+const EMPTY_FRIENDSHIPS: FriendshipsSnap = {
+  userId: null,
+  friendships: [],
+  loading: false,
+  error: null,
+};
+
+let friendshipsSnap: FriendshipsSnap = EMPTY_FRIENDSHIPS;
+let friendshipsUnsub: (() => void) | null = null;
+let friendshipsListeners = 0;
+const friendshipsSubs = new Set<() => void>();
+
+function emitFriendships() {
+  for (const listener of friendshipsSubs) listener();
+}
+
+function stopFriendshipsQuery() {
+  friendshipsUnsub?.();
+  friendshipsUnsub = null;
+}
+
+function startFriendshipsQuery(userId: string) {
+  if (friendshipsSnap.userId === userId && friendshipsUnsub) return;
+  stopFriendshipsQuery();
+  friendshipsSnap = {
+    userId,
+    friendships: [],
+    loading: true,
+    error: null,
+  };
+  emitFriendships();
+  friendshipsUnsub = subscribeQuery<FriendshipRow>(
+    "friendships",
+    (sb) =>
+      sb.from("friendships").select("*").contains("participant_ids", [userId]),
+    (rows) => {
+      friendshipsSnap = {
+        userId,
+        friendships: rows.map(rowToFriendship),
+        loading: false,
+        error: null,
+      };
+      emitFriendships();
+    },
+    (msg) => {
+      friendshipsSnap = {
+        ...friendshipsSnap,
+        userId,
+        loading: false,
+        error: msg,
+      };
+      emitFriendships();
+    },
+  );
+}
+
+function subscribeFriendships(onStoreChange: () => void): () => void {
+  friendshipsSubs.add(onStoreChange);
+  friendshipsListeners += 1;
+  const userId = friendshipsSnap.userId;
+  if (userId) startFriendshipsQuery(userId);
+  return () => {
+    friendshipsSubs.delete(onStoreChange);
+    friendshipsListeners -= 1;
+    if (friendshipsListeners <= 0) {
+      friendshipsListeners = 0;
+      stopFriendshipsQuery();
+    }
+  };
+}
+
+function getFriendshipsSnap(): FriendshipsSnap {
+  return friendshipsSnap;
+}
+
+function getServerFriendshipsSnap(): FriendshipsSnap {
+  return EMPTY_FRIENDSHIPS;
+}
+
 export function useFriendshipsSupabase(): UseFriendshipsResult {
-  const userId = useAuth((s) => s.user?.id);
-  const [friendships, setFriendships] = useState<Friendship[]>([]);
-  const [loading, setLoading] = useState<boolean>(Boolean(userId));
-  const [error, setError] = useState<string | null>(null);
+  const userId = useAuth((s) => s.user?.id) ?? null;
+  const snap = useSyncExternalStore(
+    subscribeFriendships,
+    getFriendshipsSnap,
+    getServerFriendshipsSnap,
+  );
 
   useEffect(() => {
     if (!userId) {
-      setFriendships([]);
-      setLoading(false);
+      stopFriendshipsQuery();
+      friendshipsSnap = EMPTY_FRIENDSHIPS;
+      emitFriendships();
       return;
     }
-    setLoading(true);
-    const unsub = subscribeQuery<FriendshipRow>(
-      "friendships",
-      (sb) =>
-        sb.from("friendships").select("*").contains("participant_ids", [userId]),
-      (rows) => {
-        setFriendships(rows.map(rowToFriendship));
-        setLoading(false);
-      },
-      (msg) => {
-        setError(msg);
-        setLoading(false);
-      },
-    );
-    return unsub;
+    startFriendshipsQuery(userId);
   }, [userId]);
+
+  const friendships =
+    snap.userId === userId ? snap.friendships : EMPTY_FRIENDSHIPS.friendships;
+  const loading = Boolean(userId) && (snap.userId !== userId || snap.loading);
+  const error = snap.userId === userId ? snap.error : null;
 
   const buckets = useMemo(() => {
     const friends: Friendship[] = [];

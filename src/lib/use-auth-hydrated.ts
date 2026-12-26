@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAuth, type User } from "./store";
 import { isFirebaseConfigured } from "./firebase-config";
 import { useSupabaseBackend, getSupabase } from "./supabase";
 import { onSupabaseAuthChange } from "./supabase-auth";
+import { ensureSupabaseSession } from "./ensure-session";
 
 /**
  * Whether the persisted Zustand auth state has finished hydrating
@@ -125,7 +126,7 @@ export function recoverAdminSession(): Promise<AdminRecoveryOutcome> {
 }
 
 /** Sign the store out and leave a note for /login to show why. */
-function expireStoreSession(): void {
+export function expireStoreSession(): void {
   try {
     sessionStorage.setItem(AUTH_EXPIRED_FLAG, "1");
   } catch {
@@ -143,7 +144,7 @@ function expireStoreSession(): void {
  * fails transiently (offline, Supabase 5xx) the entry stays and auth-js
  * retries every 30s, emitting TOKEN_REFRESHED on success.
  */
-function hasPersistedSupabaseSession(): boolean {
+export function hasPersistedSupabaseSession(): boolean {
   try {
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
@@ -336,6 +337,76 @@ export function useFirebaseAuthSync(): void {
       unsub?.();
     };
   }, []);
+}
+
+/** How long a persisted-but-unrefreshable session may keep the community
+ *  on the loading screen before we sign the store out to /login. */
+const SESSION_RESTORE_GRACE_MS = 12_000;
+
+/**
+ * Community layout gate: persisted `ayms-auth` is not enough. Wait until
+ * Supabase holds a live session (refreshing or re-minting the admin
+ * bridge when needed). If no valid session can be established, sign the
+ * store out so the layout can send the member to /login instead of
+ * rendering empty channels from anonymous RLS reads.
+ *
+ * Returns true when the layout may decide between the shell and /login.
+ * Stays false while a signed-in store is still restoring its session, so
+ * a valid cold load never bounces to /login.
+ */
+export function useCommunitySessionReady(): boolean {
+  const hydrated = useAuthHydrated();
+  const isAuthenticated = useAuth((s) => s.isAuthenticated);
+  const [ready, setReady] = useState(!useSupabaseBackend);
+
+  useEffect(() => {
+    if (!useSupabaseBackend) {
+      setReady(true);
+      return;
+    }
+    if (!hydrated) {
+      setReady(false);
+      return;
+    }
+    if (!isAuthenticated) {
+      setReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    let timer: number | undefined;
+    const startedAt = Date.now();
+
+    const attempt = async () => {
+      const ok = await ensureSupabaseSession();
+      if (cancelled) return;
+      if (ok) {
+        setReady(true);
+        return;
+      }
+      if (
+        hasPersistedSupabaseSession() &&
+        Date.now() - startedAt < SESSION_RESTORE_GRACE_MS
+      ) {
+        setReady(false);
+        timer = window.setTimeout(() => {
+          void attempt();
+        }, 1500);
+        return;
+      }
+      expireStoreSession();
+      setReady(true);
+    };
+
+    setReady(false);
+    void attempt();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [hydrated, isAuthenticated]);
+
+  return ready;
 }
 
 /**

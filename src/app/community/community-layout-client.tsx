@@ -3,7 +3,10 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth, isLogoutInFlight } from "@/lib/store";
-import { useAuthHydrated } from "@/lib/use-auth-hydrated";
+import {
+  useAuthHydrated,
+  useCommunitySessionReady,
+} from "@/lib/use-auth-hydrated";
 import { CommunityShell } from "@/components/community/community-shell";
 import { WelcomeJourney } from "@/components/community/welcome-journey";
 import { CommunityTour } from "@/components/community/community-tour";
@@ -34,17 +37,21 @@ export function CommunityLayoutClient({
   // cold load of /community bounces signed-in users to /login because
   // `isAuthenticated` is false on the first render.
   const hydrated = useAuthHydrated();
+  // Persisted ayms-auth is not a live Supabase session. Wait until the
+  // session is restored, refreshed, or the store is signed out — otherwise
+  // community reads go out as anon and RLS returns empty 200 [] bodies.
+  const sessionReady = useCommunitySessionReady();
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !sessionReady) return;
     // A deliberate Sign Out navigates home itself; this redirect is for
     // expired / missing sessions.
     if (!isAuthenticated && !isLogoutInFlight()) {
       router.replace("/login");
     }
-  }, [hydrated, isAuthenticated, router]);
+  }, [hydrated, sessionReady, isAuthenticated, router]);
 
-  if (!hydrated) {
+  if (!hydrated || !sessionReady) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-muted-foreground text-sm">Loading...</p>

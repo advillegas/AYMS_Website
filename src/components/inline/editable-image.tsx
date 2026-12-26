@@ -67,10 +67,8 @@ export function EditableImage({ id, src, alt, fill, width, height, sizes, priori
       height={height}
       sizes={sizes}
       priority={priority}
-      // Uploaded photos (Supabase Storage) go through Vercel's optimizer so
-      // visitors don't pull full-size originals from Supabase on every view
-      // (that egress took the site down in Sep 2026). Coded /public defaults
-      // and data:/blob: previews keep rendering as-is.
+      // Uploaded photos (Supabase Storage) and local /public rasters go
+      // through Vercel's optimizer. data:/blob: previews and SVGs stay raw.
       unoptimized={!isOptimizableImageUrl(url)}
       className={className}
     />

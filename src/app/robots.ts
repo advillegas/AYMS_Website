@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const DISALLOW = ["/community/", "/admin/", "/api/"];
+const DISALLOW = ["/community", "/community/", "/admin", "/admin/", "/api/"];
 
 /**
  * AI assistant / answer-engine crawlers we explicitly welcome, so AYMS can be

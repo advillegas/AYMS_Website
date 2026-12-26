@@ -24,6 +24,8 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { EventDialog } from "@/components/admin/events-panel";
 import type { FirestoreEvent } from "@/lib/use-events";
 import type { CalendarEvent } from "@/lib/events-data";
+import { primeEvents } from "@/lib/use-events-supabase";
+import { useSupabaseBackend } from "@/lib/supabase";
 import type { GeoCoord } from "@/lib/geo";
 import { ensureHttp } from "@/lib/url";
 import {
@@ -96,10 +98,22 @@ const FILTERS = ["All", "Social", "Meetup", "Trip", "Camp"] as const;
  * fully self-contained and interactive whether it renders on the coded page
  * or full-bleed through the section builder. Events come from useEvents().
  */
-export function EventsBody() {
+export function EventsBody({
+  initialEvents,
+}: {
+  initialEvents?: CalendarEvent[];
+}) {
+  if (useSupabaseBackend && initialEvents?.length) primeEvents(initialEvents);
   // Unified feed: published admin events + member meetups in one category.
-  const { events, loading, isMeetup, isSynced, deleteItem, updateItem } =
-    useCombinedEvents();
+  const {
+    events: liveEvents,
+    loading,
+    isMeetup,
+    isSynced,
+    deleteItem,
+    updateItem,
+  } = useCombinedEvents();
+  const events = liveEvents.length ? liveEvents : (initialEvents ?? []);
   // In-place edit mode (admin-only toggle) adds edit + delete controls and
   // a source badge to every event card — list, map popups and the detail
   // dialog alike — so ANY event can be changed or removed right here on
@@ -323,7 +337,7 @@ export function EventsBody() {
       <section className="canvas-editorial relative py-14">
         <div className="relative mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
           {/* Loading skeleton */}
-          {loading && (
+          {loading && events.length === 0 && (
             <div className="space-y-4" aria-busy="true" aria-live="polite">
               <span className="sr-only">Loading events…</span>
               {Array.from({ length: 4 }).map((_, i) => (

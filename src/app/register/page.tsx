@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -137,12 +136,7 @@ export default function RegisterPage() {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_50%_50%_at_78%_18%,rgb(181_23_96/0.07),transparent_55%)]" />
         <div className="absolute inset-0 pattern-dots opacity-[0.05]" />
 
-        <motion.div
-          initial={{ opacity: 0, y: 32 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-          className="relative w-full max-w-md"
-        >
+        <div className="relative w-full max-w-md">
           {/* Glass card */}
           <div className="glass-strong rounded-3xl border border-rosa/35 elevate-4 px-8 py-10">
             {/* Logo + heading */}
@@ -319,7 +313,7 @@ export default function RegisterPage() {
               </Link>
             </p>
           </div>
-        </motion.div>
+        </div>
       </div>
   );
 }

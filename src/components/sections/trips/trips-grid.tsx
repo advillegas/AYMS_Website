@@ -6,6 +6,8 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { toast } from "sonner";
 import { type Trip } from "@/lib/trips-data";
 import { useTrips } from "@/lib/use-trips";
+import { primeTrips } from "@/lib/use-trips-supabase";
+import { useSupabaseBackend } from "@/lib/supabase";
 import { useAuth } from "@/lib/store";
 import { useTripFavorites } from "@/lib/use-trip-favorites";
 import { Badge } from "@/components/ui/badge";
@@ -54,11 +56,16 @@ const FILTERS = ["All", "Available", "Americas", "Africa", "Asia", "Sold Out"] a
  * trip grid and the trip-detail dialog. These all share the `filter`/`selected`
  * state and the live `useTrips()` list, so they live together in one section.
  */
-export function TripsGrid() {
+export function TripsGrid({ initialTrips }: { initialTrips?: Trip[] }) {
+  if (useSupabaseBackend && initialTrips?.length) primeTrips(initialTrips);
   const [filter, setFilter] = useState<string>("All");
   const [selected, setSelected] = useState<Trip | null>(null);
   const reduceMotion = useReducedMotion();
-  const { trips, loading } = useTrips();
+  const { trips: liveTrips, loading } = useTrips();
+  const trips = useMemo(
+    () => (liveTrips.length ? liveTrips : (initialTrips ?? [])),
+    [liveTrips, initialTrips],
+  );
   const router = useRouter();
   const user = useAuth((s) => s.user);
   const { favoriteIds, toggle: toggleFavorite } = useTripFavorites();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   collection,
   deleteDoc,
@@ -151,42 +151,127 @@ export function useFriendships(): UseFriendshipsResult {
   return useSupabaseBackend ? useFriendshipsSupabase() : useFriendshipsFirebase();
 }
 
-function useFriendshipsFirebase(): UseFriendshipsResult {
-  const userId = useAuth((s) => s.user?.id);
-  const [friendships, setFriendships] = useState<Friendship[]>([]);
-  const [loading, setLoading] = useState<boolean>(
-    Boolean(userId) && isFirebaseConfigured,
+type FirebaseFriendshipsSnap = {
+  userId: string | null;
+  friendships: Friendship[];
+  loading: boolean;
+  error: string | null;
+};
+
+const EMPTY_FIREBASE_FRIENDSHIPS: FirebaseFriendshipsSnap = {
+  userId: null,
+  friendships: [],
+  loading: false,
+  error: null,
+};
+
+let firebaseFriendshipsSnap: FirebaseFriendshipsSnap = EMPTY_FIREBASE_FRIENDSHIPS;
+let firebaseFriendshipsUnsub: (() => void) | null = null;
+let firebaseFriendshipsListeners = 0;
+const firebaseFriendshipsSubs = new Set<() => void>();
+
+function emitFirebaseFriendships() {
+  for (const listener of firebaseFriendshipsSubs) listener();
+}
+
+function stopFirebaseFriendships() {
+  firebaseFriendshipsUnsub?.();
+  firebaseFriendshipsUnsub = null;
+}
+
+function startFirebaseFriendships(userId: string) {
+  if (!isFirebaseConfigured) {
+    firebaseFriendshipsSnap = { ...EMPTY_FIREBASE_FRIENDSHIPS, userId };
+    emitFirebaseFriendships();
+    return;
+  }
+  if (firebaseFriendshipsSnap.userId === userId && firebaseFriendshipsUnsub) {
+    return;
+  }
+  stopFirebaseFriendships();
+  const db = getDb();
+  if (!db) {
+    firebaseFriendshipsSnap = { ...EMPTY_FIREBASE_FRIENDSHIPS, userId };
+    emitFirebaseFriendships();
+    return;
+  }
+  firebaseFriendshipsSnap = {
+    userId,
+    friendships: [],
+    loading: true,
+    error: null,
+  };
+  emitFirebaseFriendships();
+  const q = query(
+    collection(db, "friendships"),
+    where("participantIds", "array-contains", userId),
   );
-  const [error, setError] = useState<string | null>(null);
+  firebaseFriendshipsUnsub = onSnapshot(
+    q,
+    (snap) => {
+      firebaseFriendshipsSnap = {
+        userId,
+        friendships: snap.docs.map(docToFriendship),
+        loading: false,
+        error: null,
+      };
+      emitFirebaseFriendships();
+    },
+    (err: FirestoreError) => {
+      console.error("[friendships]", err);
+      firebaseFriendshipsSnap = {
+        ...firebaseFriendshipsSnap,
+        userId,
+        loading: false,
+        error: err.message,
+      };
+      emitFirebaseFriendships();
+    },
+  );
+}
+
+function subscribeFirebaseFriendships(onStoreChange: () => void): () => void {
+  firebaseFriendshipsSubs.add(onStoreChange);
+  firebaseFriendshipsListeners += 1;
+  const userId = firebaseFriendshipsSnap.userId;
+  if (userId) startFirebaseFriendships(userId);
+  return () => {
+    firebaseFriendshipsSubs.delete(onStoreChange);
+    firebaseFriendshipsListeners -= 1;
+    if (firebaseFriendshipsListeners <= 0) {
+      firebaseFriendshipsListeners = 0;
+      stopFirebaseFriendships();
+    }
+  };
+}
+
+function useFriendshipsFirebase(): UseFriendshipsResult {
+  const userId = useAuth((s) => s.user?.id) ?? null;
+  const snap = useSyncExternalStore(
+    subscribeFirebaseFriendships,
+    () => firebaseFriendshipsSnap,
+    () => EMPTY_FIREBASE_FRIENDSHIPS,
+  );
 
   useEffect(() => {
-    if (!userId || !isFirebaseConfigured) {
-      setFriendships([]);
-      setLoading(false);
+    if (!userId) {
+      stopFirebaseFriendships();
+      firebaseFriendshipsSnap = EMPTY_FIREBASE_FRIENDSHIPS;
+      emitFirebaseFriendships();
       return;
     }
-    const db = getDb();
-    if (!db) return;
-    setLoading(true);
-    setError(null);
-    const q = query(
-      collection(db, "friendships"),
-      where("participantIds", "array-contains", userId),
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        setFriendships(snap.docs.map(docToFriendship));
-        setLoading(false);
-      },
-      (err: FirestoreError) => {
-        console.error("[friendships]", err);
-        setError(err.message);
-        setLoading(false);
-      },
-    );
-    return () => unsub();
+    startFirebaseFriendships(userId);
   }, [userId]);
+
+  const friendships =
+    snap.userId === userId
+      ? snap.friendships
+      : EMPTY_FIREBASE_FRIENDSHIPS.friendships;
+  const loading =
+    Boolean(userId) &&
+    isFirebaseConfigured &&
+    (snap.userId !== userId || snap.loading);
+  const error = snap.userId === userId ? snap.error : null;
 
   const buckets = useMemo(() => {
     const friends: Friendship[] = [];

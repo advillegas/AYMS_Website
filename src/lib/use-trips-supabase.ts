@@ -9,9 +9,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { getSupabase } from "./supabase";
 import { subscribeQuery, tsToIso } from "./supabase-helpers";
-import { getCurrentUid } from "./firebase";
 import { TRIPS_DATA, type Trip } from "./trips-data";
 import { sortTrips, type UseTripsResult } from "./use-trips";
+import { createLiveStore } from "./live-store";
 
 interface TripRow {
   id: string;
@@ -138,26 +138,36 @@ async function seedIfEmpty(): Promise<void> {
   }
 }
 
+const tripsStore = createLiveStore<Trip[]>([]);
+
+/** Seed the shared trips cache from a Server Component payload. */
+export function primeTrips(trips: Trip[]): void {
+  if (trips.length) tripsStore.prime(sortTrips(trips));
+}
+
 export function useTripsSupabase(): UseTripsResult {
-  const [trips, setTrips] = useState<Trip[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initial = tripsStore.get();
+  const [trips, setTrips] = useState<Trip[]>(initial.value);
+  const [loading, setLoading] = useState(initial.loading);
 
   useEffect(() => {
-    void seedIfEmpty();
-    const unsub = subscribeQuery<TripRow>(
-      "trips",
-      (sb) => sb.from("trips").select("*").limit(500),
-      (rows) => {
-        setTrips(sortTrips(rows.map(rowToTrip)));
-        setLoading(false);
-      },
-      (msg) => {
-        console.warn("[trips:sb] query failed", msg);
-        setTrips(sortTrips(TRIPS_DATA));
-        setLoading(false);
-      },
-    );
-    return unsub;
+    return tripsStore.subscribe((value, nextLoading) => {
+      setTrips(value);
+      setLoading(nextLoading);
+    }, () => {
+      void seedIfEmpty();
+      return subscribeQuery<TripRow>(
+        "trips",
+        (sb) => sb.from("trips").select("*").limit(500),
+        (rows) => {
+          tripsStore.set(sortTrips(rows.map(rowToTrip)), false);
+        },
+        (msg) => {
+          console.warn("[trips:sb] query failed", msg);
+          tripsStore.set(sortTrips(TRIPS_DATA), false);
+        },
+      );
+    });
   }, []);
 
   const addTrip = useCallback(
@@ -170,7 +180,7 @@ export function useTripsSupabase(): UseTripsResult {
       const { error } = await sb.from("trips").insert({
         id,
         ...tripToRow(t),
-        created_by: getCurrentUid() ?? null,
+        created_by: (await sb.auth.getUser()).data.user?.id ?? null,
       });
       if (error) {
         console.error("[trips:sb] add failed", error.message);

@@ -1,6 +1,5 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
 import { HelpCircle } from "lucide-react";
 import { EditableText } from "@/components/inline/editable-text";
 
@@ -10,24 +9,13 @@ import { EditableText } from "@/components/inline/editable-text";
  * `pt-[calc(7rem+88px)]` reproduces the original `pt-[88px]` + `py-28` spacing.
  */
 export function FaqHero() {
-  const reduceMotion = useReducedMotion();
   return (
     <section className="grain relative overflow-hidden canvas-editorial pt-[calc(7rem+88px)] pb-28">
       <div className="mesh-warm" />
-      <motion.div
-        initial={reduceMotion ? false : { opacity: 0, y: 32 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-        className="relative mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8"
-      >
-        <motion.div
-          initial={reduceMotion ? false : { scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.5, ease: [0.34, 1.56, 0.64, 1] }}
-          className="glass-control mx-auto mb-6 flex h-16 w-16 items-center justify-center"
-        >
+      <div className="relative mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
+        <div className="glass-control mx-auto mb-6 flex h-16 w-16 items-center justify-center">
           <HelpCircle className="h-8 w-8 text-[#B51760]" aria-hidden="true" />
-        </motion.div>
+        </div>
         <EditableText as="p" id="faq.hero.eyebrow" className="eyebrow text-[#B51760]">
           Got Questions? We&apos;ve Got Answers
         </EditableText>
@@ -39,7 +27,7 @@ export function FaqHero() {
           Everything you need to know about traveling with AYMS. Can&apos;t find
           your answer? Reach out to us anytime.
         </EditableText>
-      </motion.div>
+      </div>
     </section>
   );
 }

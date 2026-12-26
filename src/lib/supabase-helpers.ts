@@ -13,7 +13,12 @@
  * a slow visible-tab poll reconciles anything the socket ever drops.
  */
 
-import { getSupabase, getAuthSnapshot, onAuthSnapshotChange } from "./supabase";
+import {
+  getSupabase,
+  getAuthSnapshot,
+  onAuthSnapshotChange,
+  useSupabaseBackend,
+} from "./supabase";
 import type {
   RealtimePostgresChangesPayload,
   RealtimeChannel,
@@ -166,6 +171,8 @@ export function subscribeQuery<T>(
   }
 
   let disposed = false;
+  let startedLive = false;
+  let startInFlight = false;
   let refetchTimer: ReturnType<typeof setTimeout> | null = null;
   let lastAuthUid: string | null | undefined;
   let offRealtime: (() => void) | null = null;
@@ -173,6 +180,30 @@ export function subscribeQuery<T>(
   // Local mirror so realtime events apply as deltas (instant) rather than
   // forcing a full re-query.
   let lastRows: T[] = [];
+
+  /** Signed-in community reads must not run as anon: RLS returns 200 [].
+   *  Read the persisted auth blob instead of importing the Zustand store,
+   *  which would cycle through activity-tracker → subscribeQuery. */
+  const storeNeedsSession = () => {
+    if (!useSupabaseBackend) return false;
+    if (getAuthSnapshot().uid) return true;
+    try {
+      const raw = window.localStorage.getItem("ayms-auth");
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as {
+        state?: { isAuthenticated?: boolean; user?: unknown };
+      };
+      return Boolean(parsed.state?.isAuthenticated || parsed.state?.user);
+    } catch {
+      return false;
+    }
+  };
+
+  const ensureSessionIfNeeded = async () => {
+    if (!storeNeedsSession()) return true;
+    const { ensureSupabaseSession } = await import("./ensure-session");
+    return ensureSupabaseSession(sb);
+  };
 
   const rowId = (r: unknown): string | undefined => {
     if (r && typeof r === "object" && "id" in r) {
@@ -184,6 +215,13 @@ export function subscribeQuery<T>(
 
   const fetchNow = async () => {
     try {
+      if (storeNeedsSession()) {
+        const ok = await ensureSessionIfNeeded();
+        if (disposed) return;
+        // Do not query as anon and paint empty channels. Session recovery
+        // or a clean sign-out will restart this subscription.
+        if (!ok) return;
+      }
       const { data, error } = await runQuery(sb);
       if (disposed) return;
       if (error) {
@@ -281,20 +319,45 @@ export function subscribeQuery<T>(
       .subscribe();
   };
 
-  // Begin only once the auth snapshot is known (token already applied to
-  // the socket globally), so the shared channel joins authenticated.
-  const start = () => {
-    const snap = getAuthSnapshot();
-    lastAuthUid = snap.uid;
+  const beginLive = () => {
+    if (disposed || startedLive) return;
+    startedLive = true;
     void fetchNow();
     offRealtime = registerRealtime(table, onEvent);
     joinBroadcast();
+  };
+
+  // Begin only once the auth snapshot is known (token already applied to
+  // the socket globally), so the shared channel joins authenticated.
+  // Signed-in stores also wait for a live Supabase session so community
+  // reads never go out as anon.
+  const start = () => {
+    if (disposed || startedLive || startInFlight) return;
+    const snap = getAuthSnapshot();
+    lastAuthUid = snap.uid;
+    startInFlight = true;
+    void (async () => {
+      try {
+        if (storeNeedsSession()) {
+          const ok = await ensureSessionIfNeeded();
+          if (disposed || startedLive) return;
+          if (!ok) return;
+        }
+        beginLive();
+      } finally {
+        startInFlight = false;
+      }
+    })();
   };
 
   if (getAuthSnapshot().known) start();
 
   const offAuth = onAuthSnapshotChange(() => {
     const snap = getAuthSnapshot();
+    if (!startedLive) {
+      start();
+      return;
+    }
     if (lastAuthUid === undefined) {
       start();
       return;
@@ -313,6 +376,10 @@ export function subscribeQuery<T>(
   // worst-case staleness if the socket ever drops an event, and trims the
   // local mirror back to the query's window.
   const pollTimer = setInterval(() => {
+    if (!startedLive) {
+      if (getAuthSnapshot().known) start();
+      return;
+    }
     if (typeof document === "undefined" || document.visibilityState === "visible") {
       void fetchNow();
     }

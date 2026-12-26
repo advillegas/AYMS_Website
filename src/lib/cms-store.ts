@@ -1,22 +1,8 @@
 import { create } from "zustand";
 import { v4 as uuid } from "uuid";
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  serverTimestamp,
-  setDoc,
-  type DocumentData,
-  type FirestoreError,
-  type QueryDocumentSnapshot,
-  type QuerySnapshot,
-} from "firebase/firestore";
 import type { BuilderElement, Template } from "./builder-store";
 import { STARTER_TEMPLATES } from "./starter-templates";
-import { getDb, isFirebaseConfigured } from "./firebase";
+import { isFirebaseConfigured } from "./firebase-config";
 import { useSupabaseBackend } from "./supabase";
 import {
   sbWritePage,
@@ -30,6 +16,14 @@ import {
   sbListVersions,
   type CmsVersion,
 } from "./cms-store-supabase";
+
+async function loadFirestore() {
+  const [fs, firebase] = await Promise.all([
+    import("firebase/firestore"),
+    import("./firebase"),
+  ]);
+  return { fs, db: firebase.getDb() };
+}
 
 export type { CmsVersion };
 
@@ -201,18 +195,17 @@ function pageToDoc(p: CmsPage): Record<string, unknown> {
     isSystem: !!p.isSystem,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
-    syncedAt: serverTimestamp(),
   };
 }
 
 function docToPage(
-  d: QueryDocumentSnapshot<DocumentData, DocumentData>,
+  id: string,
+  data: Partial<CmsPage>,
 ): CmsPage | null {
-  const data = d.data() as Partial<CmsPage>;
-  if (!isValidSlug(d.id)) return null;
+  if (!isValidSlug(id)) return null;
   return {
-    slug: d.id,
-    title: typeof data.title === "string" ? data.title : d.id,
+    slug: id,
+    title: typeof data.title === "string" ? data.title : id,
     elements: Array.isArray(data.elements) ? (data.elements as BuilderElement[]) : [],
     isPublished: !!data.isPublished,
     isSystem: !!data.isSystem,
@@ -227,17 +220,16 @@ function templateToDoc(t: Template): Record<string, unknown> {
     elements: JSON.parse(JSON.stringify(t.elements ?? [])),
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
-    syncedAt: serverTimestamp(),
   };
 }
 
 function docToTemplate(
-  d: QueryDocumentSnapshot<DocumentData, DocumentData>,
+  id: string,
+  data: Partial<Template>,
 ): Template | null {
-  const data = d.data() as Partial<Template>;
   if (typeof data.name !== "string") return null;
   return {
-    id: d.id,
+    id,
     name: data.name,
     elements: Array.isArray(data.elements) ? (data.elements as BuilderElement[]) : [],
     createdAt: typeof data.createdAt === "string" ? data.createdAt : new Date().toISOString(),
@@ -260,10 +252,13 @@ async function fsWritePage(page: CmsPage): Promise<boolean> {
   // Local-only sessions (no Firebase configured) treat the optimistic local +
   // localStorage update as the source of truth, so report success.
   if (!isFirebaseConfigured) return true;
-  const db = getDb();
+  const { fs, db } = await loadFirestore();
   if (!db) return true;
   try {
-    await setDoc(doc(db, FS_PAGES, page.slug), pageToDoc(page));
+    await fs.setDoc(fs.doc(db, FS_PAGES, page.slug), {
+      ...pageToDoc(page),
+      syncedAt: fs.serverTimestamp(),
+    });
     return true;
   } catch (e) {
     console.warn("[cms] page write failed", page.slug, e);
@@ -278,11 +273,10 @@ function fsDeletePage(slug: string): void {
     return;
   }
   if (!isFirebaseConfigured) return;
-  const db = getDb();
-  if (!db) return;
-  void deleteDoc(doc(db, FS_PAGES, slug)).catch((e) =>
-    console.warn("[cms] page delete failed", slug, e),
-  );
+  void loadFirestore().then(({ fs, db }) => {
+    if (!db) return;
+    return fs.deleteDoc(fs.doc(db, FS_PAGES, slug));
+  }).catch((e) => console.warn("[cms] page delete failed", slug, e));
 }
 
 function fsWriteNav(navLinks: NavLink[]): void {
@@ -292,11 +286,12 @@ function fsWriteNav(navLinks: NavLink[]): void {
     return;
   }
   if (!isFirebaseConfigured) return;
-  const db = getDb();
-  if (!db) return;
-  void setDoc(doc(db, FS_CONFIG, FS_NAV_DOC), {
-    links,
-    updatedAt: serverTimestamp(),
+  void loadFirestore().then(({ fs, db }) => {
+    if (!db) return;
+    return fs.setDoc(fs.doc(db, FS_CONFIG, FS_NAV_DOC), {
+      links,
+      updatedAt: fs.serverTimestamp(),
+    });
   }).catch((e) => console.warn("[cms] nav write failed", e));
 }
 
@@ -308,11 +303,13 @@ function fsWriteTemplate(t: Template): void {
     return;
   }
   if (!isFirebaseConfigured) return;
-  const db = getDb();
-  if (!db) return;
-  void setDoc(doc(db, FS_TEMPLATES, t.id), templateToDoc(t)).catch((e) =>
-    console.warn("[cms] template write failed", t.id, e),
-  );
+  void loadFirestore().then(({ fs, db }) => {
+    if (!db) return;
+    return fs.setDoc(fs.doc(db, FS_TEMPLATES, t.id), {
+      ...templateToDoc(t),
+      syncedAt: fs.serverTimestamp(),
+    });
+  }).catch((e) => console.warn("[cms] template write failed", t.id, e));
 }
 
 function fsDeleteTemplate(id: string): void {
@@ -322,11 +319,10 @@ function fsDeleteTemplate(id: string): void {
     return;
   }
   if (!isFirebaseConfigured) return;
-  const db = getDb();
-  if (!db) return;
-  void deleteDoc(doc(db, FS_TEMPLATES, id)).catch((e) =>
-    console.warn("[cms] template delete failed", id, e),
-  );
+  void loadFirestore().then(({ fs, db }) => {
+    if (!db) return;
+    return fs.deleteDoc(fs.doc(db, FS_TEMPLATES, id));
+  }).catch((e) => console.warn("[cms] template delete failed", id, e));
 }
 
 /**
@@ -407,21 +403,25 @@ function withStarters(saved: Template[]): Template[] {
 /* Shared by both the one-shot loader and the realtime subscription so  */
 /* the parse/validate logic lives in exactly one place.                 */
 
-function parsePages(snap: QuerySnapshot<DocumentData>): Record<string, CmsPage> {
+function parsePages(
+  docs: { id: string; data: () => unknown }[],
+): Record<string, CmsPage> {
   const pages: Record<string, CmsPage> = {};
-  snap.forEach((d) => {
-    const p = docToPage(d);
+  for (const d of docs) {
+    const p = docToPage(d.id, d.data() as Partial<CmsPage>);
     if (p) pages[p.slug] = p;
-  });
+  }
   return pages;
 }
 
-function parseTemplates(snap: QuerySnapshot<DocumentData>): Template[] {
+function parseTemplates(
+  docs: { id: string; data: () => unknown }[],
+): Template[] {
   const saved: Template[] = [];
-  snap.forEach((d) => {
-    const t = docToTemplate(d);
+  for (const d of docs) {
+    const t = docToTemplate(d.id, d.data() as Partial<Template>);
     if (t) saved.push(t);
-  });
+  }
   return saved;
 }
 
@@ -651,23 +651,23 @@ export const useCms = create<CmsState>((set, get) => ({
       get().loadFromStorage();
       return;
     }
-    const db = getDb();
+    const { fs, db } = await loadFirestore();
     if (!db) {
       get().loadFromStorage();
       return;
     }
     try {
       const [pagesSnap, navSnap, templatesSnap] = await Promise.all([
-        getDocs(collection(db, FS_PAGES)),
-        getDoc(doc(db, FS_CONFIG, FS_NAV_DOC)),
-        getDocs(collection(db, FS_TEMPLATES)),
+        fs.getDocs(fs.collection(db, FS_PAGES)),
+        fs.getDoc(fs.doc(db, FS_CONFIG, FS_NAV_DOC)),
+        fs.getDocs(fs.collection(db, FS_TEMPLATES)),
       ]);
 
-      const pages = parsePages(pagesSnap);
+      const pages = parsePages(pagesSnap.docs);
       const navLinks =
         (navSnap.exists() && parseNavData(navSnap.data() as { links?: unknown })) ||
         DEFAULT_NAV;
-      const savedTemplates = parseTemplates(templatesSnap);
+      const savedTemplates = parseTemplates(templatesSnap.docs);
 
       // Mirror the loaded state into localStorage for offline parity.
       lsSet(CMS_PAGES_KEY, pages);
@@ -714,57 +714,65 @@ export const useCms = create<CmsState>((set, get) => ({
       get().loadFromStorage();
       return () => {};
     }
-    const db = getDb();
-    if (!db) {
-      get().loadFromStorage();
-      return () => {};
-    }
 
     // Open the real Firestore listeners only for the FIRST subscriber; later
     // callers just bump the ref-count and share the same live snapshots.
     fsSubscriberCount += 1;
     if (!fsTeardown) {
-      const onErr = (label: string) => (err: FirestoreError) =>
-        console.warn(`[cms] ${label} subscription failed`, err);
-
-      const unsubPages = onSnapshot(
-        collection(db, FS_PAGES),
-        (snap) => {
-          const pages = parsePages(snap);
-          lsSet(CMS_PAGES_KEY, pages);
-          set({ pages });
-        },
-        onErr("pages"),
-      );
-
-      const unsubNav = onSnapshot(
-        doc(db, FS_CONFIG, FS_NAV_DOC),
-        (snap) => {
-          const navLinks = snap.exists()
-            ? parseNavData(snap.data() as { links?: unknown })
-            : null;
-          if (!navLinks) return;
-          lsSet(CMS_NAV_KEY, navLinks);
-          set({ navLinks });
-        },
-        onErr("nav"),
-      );
-
-      const unsubTemplates = onSnapshot(
-        collection(db, FS_TEMPLATES),
-        (snap) => {
-          const saved = parseTemplates(snap);
-          lsSet(CMS_TEMPLATES_KEY, saved);
-          set({ templates: withStarters(saved) });
-        },
-        onErr("templates"),
-      );
-
+      let cancelled = false;
+      let inner: (() => void) | null = null;
       fsTeardown = () => {
-        unsubPages();
-        unsubNav();
-        unsubTemplates();
+        cancelled = true;
+        inner?.();
       };
+      void loadFirestore().then(({ fs, db }) => {
+        if (cancelled) return;
+        if (!db) {
+          get().loadFromStorage();
+          return;
+        }
+        const onErr = (label: string) => (err: unknown) =>
+          console.warn(`[cms] ${label} subscription failed`, err);
+
+        const unsubPages = fs.onSnapshot(
+          fs.collection(db, FS_PAGES),
+          (snap) => {
+            const pages = parsePages(snap.docs);
+            lsSet(CMS_PAGES_KEY, pages);
+            set({ pages });
+          },
+          onErr("pages"),
+        );
+
+        const unsubNav = fs.onSnapshot(
+          fs.doc(db, FS_CONFIG, FS_NAV_DOC),
+          (snap) => {
+            const navLinks = snap.exists()
+              ? parseNavData(snap.data() as { links?: unknown })
+              : null;
+            if (!navLinks) return;
+            lsSet(CMS_NAV_KEY, navLinks);
+            set({ navLinks });
+          },
+          onErr("nav"),
+        );
+
+        const unsubTemplates = fs.onSnapshot(
+          fs.collection(db, FS_TEMPLATES),
+          (snap) => {
+            const saved = parseTemplates(snap.docs);
+            lsSet(CMS_TEMPLATES_KEY, saved);
+            set({ templates: withStarters(saved) });
+          },
+          onErr("templates"),
+        );
+
+        inner = () => {
+          unsubPages();
+          unsubNav();
+          unsubTemplates();
+        };
+      });
     }
 
     // Each caller gets its own unsubscribe; the shared listeners close only

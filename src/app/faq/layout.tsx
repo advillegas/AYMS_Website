@@ -4,7 +4,7 @@ import { seoMetadata } from "@/lib/seo-config";
 
 export function generateMetadata(): Promise<Metadata> {
   return seoMetadata("faq", {
-    title: "FAQ — Traveling with Amigas Y Más Social",
+    title: "FAQ — Traveling with Amigas",
     description:
       "Answers to common questions about Latina group trips, booking, payments, safety, " +
       "what's included, community membership, and traveling solo with AYMS.",

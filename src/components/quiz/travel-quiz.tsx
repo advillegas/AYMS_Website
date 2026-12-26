@@ -145,7 +145,7 @@ export function TravelQuiz() {
           {phase === "intro" && (
             <motion.div
               key="intro"
-              initial={motionOff ? false : { opacity: 0, y: 20 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
               exit={motionOff ? undefined : { opacity: 0, y: -20 }}
               transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}

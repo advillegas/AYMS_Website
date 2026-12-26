@@ -19,21 +19,12 @@
  */
 
 import { useEffect, useState, useCallback } from "react";
-import {
-  addDoc,
-  collection,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  where,
-  type DocumentData,
-  type FirestoreError,
-  type QueryDocumentSnapshot,
-  type Timestamp,
+import type {
+  DocumentData,
+  QueryDocumentSnapshot,
+  Timestamp,
 } from "firebase/firestore";
-import { getDb, isFirebaseConfigured } from "./firebase";
+import { isFirebaseConfigured } from "./firebase-config";
 import { getSupabase, useSupabaseBackend } from "./supabase";
 import { subscribeQuery, tsToIso as sbTsToIso } from "./supabase-helpers";
 import { trackEvent } from "./activity-tracker";
@@ -233,6 +224,10 @@ export async function subscribeToNewsletter(
     };
   }
 
+  const [{ getDb }, fs] = await Promise.all([
+    import("./firebase"),
+    import("firebase/firestore"),
+  ]);
   const db = getDb();
   if (!db) {
     return { status: "local", message: "You're on the list! ♡" };
@@ -245,8 +240,12 @@ export async function subscribeToNewsletter(
     // dedup failure as "not a duplicate" and fall through to create, which
     // the rules allow for everyone.
     try {
-      const existing = await getDocs(
-        query(collection(db, COLLECTION), where("email", "==", email), limit(1)),
+      const existing = await fs.getDocs(
+        fs.query(
+          fs.collection(db, COLLECTION),
+          fs.where("email", "==", email),
+          fs.limit(1),
+        ),
       );
       if (!existing.empty) {
         return {
@@ -258,7 +257,7 @@ export async function subscribeToNewsletter(
       // Dedup unavailable (e.g. unauthenticated read). Proceed to create.
     }
 
-    await addDoc(collection(db, COLLECTION), {
+    await fs.addDoc(fs.collection(db, COLLECTION), {
       email,
       // Firestore rejects `undefined` — store explicit null instead.
       name: input.name?.trim() || null,
@@ -266,7 +265,7 @@ export async function subscribeToNewsletter(
       tripId: input.tripId ?? null,
       locale: input.locale ?? "en",
       status: "active",
-      createdAt: serverTimestamp(),
+      createdAt: fs.serverTimestamp(),
     });
 
     return { status: "subscribed", message: "You're on the list! ♡" };
@@ -394,29 +393,39 @@ export function useNewsletterList(): UseNewsletterListResult {
       setLoading(false);
       return;
     }
-    const db = getDb();
-    if (!db) {
-      setLoading(false);
-      return;
-    }
-    // No orderBy on the query (avoids composite-index requirements);
-    // sort client-side by createdAt desc.
-    const q = query(collection(db, COLLECTION), limit(1000));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list = snap.docs
-          .map(docToSignup)
-          .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-        setSignups(list);
+    let cancelled = false;
+    let unsub: (() => void) | undefined;
+    void (async () => {
+      const [{ getDb }, fs] = await Promise.all([
+        import("./firebase"),
+        import("firebase/firestore"),
+      ]);
+      if (cancelled) return;
+      const db = getDb();
+      if (!db) {
         setLoading(false);
-      },
-      (err: FirestoreError) => {
-        console.warn("[newsletter] snapshot failed", err);
-        setLoading(false);
-      },
-    );
-    return () => unsub();
+        return;
+      }
+      const q = fs.query(fs.collection(db, COLLECTION), fs.limit(1000));
+      unsub = fs.onSnapshot(
+        q,
+        (snap) => {
+          const list = snap.docs
+            .map(docToSignup)
+            .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+          setSignups(list);
+          setLoading(false);
+        },
+        (err) => {
+          console.warn("[newsletter] snapshot failed", err);
+          setLoading(false);
+        },
+      );
+    })();
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, []);
 
   return { signups, loading, isFirestore };

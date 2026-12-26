@@ -8,6 +8,11 @@
  * The canonical id must be resolved BY EMAIL via the service-role
  * client — never mint downstream identities from the Supabase uuid.
  *
+ * `public.users` is no longer readable by the `anon` role, so every
+ * users-table lookup here requires SUPABASE_SERVICE_ROLE_KEY. Token
+ * verification itself can use the anon key (GoTrue), but identity
+ * resolution cannot fall back to anon.
+ *
  * Intended for Route Handlers only.
  */
 
@@ -20,10 +25,18 @@ export const SUPABASE_AUTH_ENABLED = Boolean(
       process.env.SUPABASE_SERVICE_ROLE_KEY),
 );
 
+function missingServiceRole(op: string): null {
+  console.error(
+    `[supabase-verify] ${op} requires SUPABASE_SERVICE_ROLE_KEY now that public.users is not anon-readable.`,
+  );
+  return null;
+}
+
 /** Verify an access token; returns auth uid + email, or null when invalid. */
 export async function verifySupabaseToken(
   token: string,
 ): Promise<{ authUid: string; email: string | null } | null> {
+  // GoTrue accepts either key; prefer the service role when present.
   const client = getServiceClient() ?? getAnonServerClient();
   if (!client) return null;
   try {
@@ -37,20 +50,18 @@ export async function verifySupabaseToken(
 }
 
 /**
- * Look up the canonical app user row by verified email. Prefers the
- * service-role client, but falls back to the anon server client when the
- * service key is unset: the `users` SELECT policy is public (the member
- * directory), so the role is anon-readable. This keeps server-side admin
- * checks (e.g. sync-now) working even if SUPABASE_SERVICE_ROLE_KEY is
- * missing — the downstream operation surfaces the real missing-key error
- * instead of a misleading 403 here. Case-insensitive; prefers the oldest
- * row when historic duplicates exist, matching client-side resolution.
+ * Look up the canonical app user row by verified email. Requires the
+ * service-role client: `users_select` is authenticated-only, so the anon
+ * server client cannot read member rows. Case-insensitive; prefers the
+ * oldest row when historic duplicates exist, matching client-side
+ * resolution.
  */
 export async function resolveAppUserByEmail(
   email: string,
 ): Promise<{ id: string; role: string } | null> {
-  const svc = getServiceClient() ?? getAnonServerClient();
-  if (!svc || !email.trim()) return null;
+  const svc = getServiceClient();
+  if (!svc) return missingServiceRole("user lookup by email");
+  if (!email.trim()) return null;
   try {
     // Escape ilike metacharacters so this is a literal (case-insensitive)
     // match — underscores are common in real addresses.
@@ -89,8 +100,9 @@ export async function resolveCanonicalUserIdByEmail(
 export async function resolveAppUserByAuthId(
   authUid: string,
 ): Promise<{ id: string; role: string } | null> {
-  const svc = getServiceClient() ?? getAnonServerClient();
-  if (!svc || !authUid.trim()) return null;
+  const svc = getServiceClient();
+  if (!svc) return missingServiceRole("user lookup by auth_id");
+  if (!authUid.trim()) return null;
   try {
     const { data, error } = await svc
       .from("users")
@@ -143,8 +155,12 @@ export async function emailHasPermission(
   email: string,
   permission: string,
 ): Promise<boolean> {
-  const svc = getServiceClient() ?? getAnonServerClient();
-  if (!svc || !email.trim()) return false;
+  const svc = getServiceClient();
+  if (!svc) {
+    missingServiceRole("permission check");
+    return false;
+  }
+  if (!email.trim()) return false;
   try {
     const appUser = await resolveAppUserByEmail(email);
     if (!appUser) return false;

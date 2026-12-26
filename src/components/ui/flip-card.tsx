@@ -8,9 +8,17 @@ interface FlipCardProps {
   back: React.ReactNode;
   className?: string;
   innerClassName?: string;
+  /** Decorative clones (marquee duplicates) must not be tabbable. */
+  interactive?: boolean;
 }
 
-export function FlipCard({ front, back, className, innerClassName }: FlipCardProps) {
+export function FlipCard({
+  front,
+  back,
+  className,
+  innerClassName,
+  interactive = true,
+}: FlipCardProps) {
   const [flipped, setFlipped] = useState(false);
 
   // Touch devices have no hover, so the back face was unreachable. Tapping the
@@ -37,11 +45,12 @@ export function FlipCard({ front, back, className, innerClassName }: FlipCardPro
     <div
       className={cn("group [perspective:1200px]", className)}
       data-flipped={flipped}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
-      role="button"
-      tabIndex={0}
-      aria-pressed={flipped}
+      onClick={interactive ? handleClick : undefined}
+      onKeyDown={interactive ? handleKeyDown : undefined}
+      role={interactive ? "button" : undefined}
+      tabIndex={interactive ? 0 : -1}
+      aria-pressed={interactive ? flipped : undefined}
+      aria-hidden={interactive ? undefined : true}
     >
       <div
         className={cn(

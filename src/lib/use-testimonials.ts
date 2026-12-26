@@ -30,6 +30,7 @@ import {
 import { getDb, isFirebaseConfigured } from "./firebase";
 import { getSupabase, useSupabaseBackend } from "./supabase";
 import { subscribeQuery } from "./supabase-helpers";
+import { createLiveStore } from "./live-store";
 
 /* ------------------------------------------------------------------ */
 /* Schema                                                              */
@@ -278,43 +279,49 @@ export interface UseTestimonialsResult {
   isFirestore: boolean;
 }
 
+const testimonialsStore = createLiveStore<Testimonial[]>(TESTIMONIALS_SEED);
+
 export function useTestimonials(): UseTestimonialsResult {
+  const primed = testimonialsStore.get();
   const [testimonials, setTestimonials] = useState<Testimonial[]>(
     // Render the seed immediately so SSR + first paint always have content;
     // the snapshot replaces it once Firestore responds.
-    TESTIMONIALS_SEED,
+    primed.value.length ? primed.value : TESTIMONIALS_SEED,
   );
   const [loading, setLoading] = useState<boolean>(
-    isFirebaseConfigured || useSupabaseBackend,
+    useSupabaseBackend ? primed.loading : isFirebaseConfigured,
   );
   const isFirestore = isFirebaseConfigured || useSupabaseBackend;
 
   useEffect(() => {
     if (useSupabaseBackend) {
-      void seedSupabaseIfEmpty();
-      return subscribeQuery<TestimonialRow>(
-        "testimonials",
-        (sb) => sb.from("testimonials").select("*").limit(200),
-        (rows) => {
-          if (rows.length === 0) {
-            // Seed may still be in-flight — keep the static content visible.
-            setTestimonials(TESTIMONIALS_SEED);
-          } else {
-            setTestimonials(
-              rows
-                .map(rowToTestimonial)
-                .filter((t) => t.en)
-                .sort((a, b) => a.name.localeCompare(b.name)),
-            );
-          }
-          setLoading(false);
-        },
-        (msg) => {
-          console.warn("[testimonials:sb] query failed", msg);
-          setTestimonials(TESTIMONIALS_SEED);
-          setLoading(false);
-        },
-      );
+      return testimonialsStore.subscribe((value, nextLoading) => {
+        setTestimonials(value.length ? value : TESTIMONIALS_SEED);
+        setLoading(nextLoading);
+      }, () => {
+        void seedSupabaseIfEmpty();
+        return subscribeQuery<TestimonialRow>(
+          "testimonials",
+          (sb) => sb.from("testimonials").select("*").limit(200),
+          (rows) => {
+            if (rows.length === 0) {
+              testimonialsStore.set(TESTIMONIALS_SEED, false);
+            } else {
+              testimonialsStore.set(
+                rows
+                  .map(rowToTestimonial)
+                  .filter((t) => t.en)
+                  .sort((a, b) => a.name.localeCompare(b.name)),
+                false,
+              );
+            }
+          },
+          (msg) => {
+            console.warn("[testimonials:sb] query failed", msg);
+            testimonialsStore.set(TESTIMONIALS_SEED, false);
+          },
+        );
+      });
     }
     if (!isFirebaseConfigured) {
       setTestimonials(TESTIMONIALS_SEED);

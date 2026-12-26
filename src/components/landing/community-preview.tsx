@@ -3,11 +3,11 @@
 /**
  * "Become an Amiga" community preview.
  *
- * Shows PUBLIC AGGREGATE social proof only — a live-ish member count,
- * trip + destination counts derived from TRIPS_DATA, a few curated /
+ * Shows PUBLIC AGGREGATE social proof only — a qualitative community
+ * signal, trip + destination counts derived from TRIPS_DATA, a few curated /
  * opt-in testimonial highlights, and an upcoming-events ticker. It never
- * renders private profile data (no member names, emails, or avatars) —
- * only counts and already-public marketing content.
+ * queries public.users or renders private profile data (no member names,
+ * emails, or avatars).
  */
 
 import { useMemo } from "react";
@@ -19,7 +19,6 @@ import { EditableText } from "@/components/inline/editable-text";
 import { useTrips } from "@/lib/use-trips";
 import { useEvents } from "@/lib/use-events";
 import { useTestimonials } from "@/lib/use-testimonials";
-import { useCommunityMembers } from "@/lib/use-community-members";
 import { cn } from "@/lib/utils";
 
 const EVENT_EMOJI: Record<string, string> = {
@@ -45,7 +44,6 @@ export function CommunityPreview() {
   const { trips } = useTrips();
   const { events } = useEvents();
   const { testimonials } = useTestimonials();
-  const { members } = useCommunityMembers();
 
   // Public aggregate counts derive from the live, published trip list only.
   const publicTrips = useMemo(
@@ -74,15 +72,14 @@ export function CommunityPreview() {
     return (featured.length > 0 ? featured : testimonials).slice(0, 3);
   }, [testimonials]);
 
-  // Public aggregate count only. When the community directory isn't
-  // populated we show an honest qualitative label instead of a fake number.
-  const memberCount = members.length;
-
+  // Marketing pages never query the member directory. public.users holds
+  // emails, geo, and auth ids, so the homepage shows a qualitative label
+  // instead of a live headcount pulled from private rows.
   const stats = [
     {
       icon: Users,
-      value: memberCount > 0 ? `${memberCount}+` : "Growing",
-      label: memberCount > 0 ? "Amigas in the community" : "community of amigas",
+      value: "Growing",
+      label: "community of amigas",
     },
     {
       icon: Globe2,

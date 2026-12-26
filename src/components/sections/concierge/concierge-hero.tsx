@@ -1,6 +1,5 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
 import Link from "next/link";
 import { Compass, Sparkles, ShieldCheck, Plane } from "lucide-react";
 import { EditableText } from "@/components/inline/editable-text";
@@ -11,28 +10,17 @@ import { EditableText } from "@/components/inline/editable-text";
  * inquiry form, secondary to the plan.
  */
 export function ConciergeHero() {
-  const reduceMotion = useReducedMotion();
   return (
     <section className="canvas-editorial grain relative overflow-hidden py-28 sm:py-36">
       <div className="mesh-warm" aria-hidden="true" />
       <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-[var(--magenta)]/25 to-transparent" />
-      <motion.div
-        initial={reduceMotion ? false : { opacity: 0, y: 32 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-        className="relative mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8"
-      >
-        <motion.div
-          initial={reduceMotion ? false : { scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.5, ease: [0.34, 1.56, 0.64, 1] }}
-          className="pill-glass mx-auto mb-7 flex w-fit items-center gap-2.5 px-4 py-1.5"
-        >
+      <div className="relative mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
+        <div className="pill-glass mx-auto mb-7 flex w-fit items-center gap-2.5 px-4 py-1.5">
           <Compass className="h-3.5 w-3.5 text-[var(--magenta)]" aria-hidden="true" />
           <EditableText as="span" id="concierge.hero.eyebrow" className="eyebrow text-[#B51760]">
             AYMS Private Concierge
           </EditableText>
-        </motion.div>
+        </div>
 
         <h1 className="text-editorial font-display text-ink text-balance">
           <EditableText as="span" id="concierge.hero.title">
@@ -95,7 +83,7 @@ export function ConciergeHero() {
             <EditableText as="span" id="concierge.hero.trust3">Support before, during &amp; after</EditableText>
           </span>
         </div>
-      </motion.div>
+      </div>
     </section>
   );
 }

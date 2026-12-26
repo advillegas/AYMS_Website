@@ -203,13 +203,8 @@ export function FeaturedSpotlight() {
       <div className="absolute inset-0 pattern-dots opacity-[0.07]" />
 
       <div className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        {/* Heading */}
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, y: 28 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-          className="mx-auto max-w-2xl text-center"
-        >
+        {/* Heading — LCP H1 must be visible in the initial HTML. */}
+        <div className="mx-auto max-w-2xl text-center">
           <div className="mx-auto mb-6 flex w-fit items-center gap-2.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 backdrop-blur-md">
             <Sparkles className="h-3.5 w-3.5 text-[#FFB3D0]" aria-hidden="true" />
             <span className="text-xs font-semibold uppercase tracking-[0.28em] text-[#FFB3D0]">
@@ -223,7 +218,7 @@ export function FeaturedSpotlight() {
             The trip everyone&apos;s talking about — plus what&apos;s coming up
             in the community. Grab your spot before it&apos;s gone.
           </p>
-        </motion.div>
+        </div>
 
         <div className="mt-14 grid items-start gap-6 lg:grid-cols-5">
           {/* Spotlight trip card — only when a published trip is available */}

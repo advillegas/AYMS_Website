@@ -156,7 +156,7 @@ export function Footer() {
               href={igUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`Follow ${settings.siteName} on Instagram (opens in a new tab)`}
+              aria-label={`Follow ${settings.siteName} on Instagram @${settings.instagramHandle} (opens in a new tab)`}
               className="lift mt-4 inline-flex items-center gap-2.5 rounded-full border border-white/12 bg-white/[0.05] px-4 py-2.5 text-sm font-medium text-white/70 transition-colors hover:border-[var(--magenta)]/40 hover:text-[#FACDE8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--magenta)]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#2A0A1E]"
             >
               <InstagramIcon className="h-5 w-5" />

@@ -12,6 +12,7 @@ function TestimonialCard({ t, hidden }: { t: Testimonial; hidden?: boolean }) {
     <div aria-hidden={hidden} className="mr-6 w-80 shrink-0">
       <FlipCard
         className="h-80 cursor-pointer rounded-3xl"
+        interactive={!hidden}
         front={
           <div className="glass elevate-2 flex h-full flex-col justify-between rounded-3xl p-7">
             <div>

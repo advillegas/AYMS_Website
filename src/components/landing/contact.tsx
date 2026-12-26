@@ -134,7 +134,9 @@ export function Contact() {
                     target={plat.external ? "_blank" : undefined}
                     rel={plat.external ? "noopener noreferrer" : undefined}
                     aria-label={
-                      plat.external ? `${item.enSub} (opens in a new tab)` : item.enSub
+                      plat.external
+                        ? `${item.enTitle} ${item.enSub} (opens in a new tab)`
+                        : `${item.enTitle} ${item.enSub}`
                     }
                     className={`${cls} cursor-pointer`}
                   >

@@ -1,15 +1,11 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
-import { onAuthStateChanged } from "firebase/auth";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAuth, type User } from "./store";
-import {
-  getAuthInstance,
-  isFirebaseConfigured,
-} from "./firebase";
+import { isFirebaseConfigured } from "./firebase-config";
 import { useSupabaseBackend, getSupabase } from "./supabase";
 import { onSupabaseAuthChange } from "./supabase-auth";
-import { readUserProfile, upsertUserProfile } from "./firebase-auth";
+import { ensureSupabaseSession } from "./ensure-session";
 
 /**
  * Whether the persisted Zustand auth state has finished hydrating
@@ -130,7 +126,7 @@ export function recoverAdminSession(): Promise<AdminRecoveryOutcome> {
 }
 
 /** Sign the store out and leave a note for /login to show why. */
-function expireStoreSession(): void {
+export function expireStoreSession(): void {
   try {
     sessionStorage.setItem(AUTH_EXPIRED_FLAG, "1");
   } catch {
@@ -148,7 +144,7 @@ function expireStoreSession(): void {
  * fails transiently (offline, Supabase 5xx) the entry stays and auth-js
  * retries every 30s, emitting TOKEN_REFRESHED on success.
  */
-function hasPersistedSupabaseSession(): boolean {
+export function hasPersistedSupabaseSession(): boolean {
   try {
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
@@ -271,62 +267,146 @@ export function useFirebaseAuthSync(): void {
       });
     }
     if (!isFirebaseConfigured) return;
-    const auth = getAuthInstance();
-    if (!auth) return;
+    let cancelled = false;
+    let unsub: (() => void) | undefined;
+    void (async () => {
+      const [{ onAuthStateChanged }, { getAuthInstance }, { readUserProfile, upsertUserProfile }] =
+        await Promise.all([
+          import("firebase/auth"),
+          import("./firebase"),
+          import("./firebase-auth"),
+        ]);
+      if (cancelled) return;
+      const auth = getAuthInstance();
+      if (!auth) return;
 
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      const state = useAuth.getState();
-      if (!fbUser) {
-        // Firebase says we're signed out. Mirror into Zustand UNLESS
-        // the current Zustand user is non-Firebase (e.g. the legacy
-        // server-side admin login, which has id "admin"). We don't
-        // want a "user is null in Firebase" event to log out the
-        // admin who never used Firebase Auth in the first place.
-        if (state.user && !isBackendUserId(state.user.id)) return;
-        if (state.isAuthenticated || state.user) {
-          useAuth.setState({ user: null, isAuthenticated: false });
+      unsub = onAuthStateChanged(auth, async (fbUser) => {
+        const state = useAuth.getState();
+        if (!fbUser) {
+          // Firebase says we're signed out. Mirror into Zustand UNLESS
+          // the current Zustand user is non-Firebase (e.g. the legacy
+          // server-side admin login, which has id "admin"). We don't
+          // want a "user is null in Firebase" event to log out the
+          // admin who never used Firebase Auth in the first place.
+          if (state.user && !isBackendUserId(state.user.id)) return;
+          if (state.isAuthenticated || state.user) {
+            useAuth.setState({ user: null, isAuthenticated: false });
+          }
+          return;
         }
+        // The legacy server-side admin (id "admin") keeps its store identity
+        // even though a Firebase session runs under the admin@amigasymassocial.com
+        // account. That session exists ONLY to authorise Firestore writes —
+        // it must not replace the app's admin profile, because the roles
+        // store keys admin permissions off the literal id "admin".
+        if (state.user?.id === "admin") return;
+        // Firebase says we're signed in. If Zustand already has the
+        // same uid, don't clobber - the rest of the app may have
+        // already loaded extra fields that aren't in Firebase yet.
+        if (state.user?.id === fbUser.uid && state.isAuthenticated) return;
+
+        try {
+          const profile = await readUserProfile(fbUser.uid);
+          const today = new Date().toISOString().split("T")[0];
+          const restored: User = {
+            id: fbUser.uid,
+            name:
+              profile?.name ||
+              fbUser.displayName ||
+              fbUser.email?.split("@")[0] ||
+              "Amiga",
+            email: profile?.email || fbUser.email || "",
+            avatar: profile?.avatar ?? fbUser.photoURL ?? "",
+            bio: profile?.bio ?? "New amiga!",
+            location: profile?.location ?? "",
+            joinedDate: profile?.joinedDate ?? today,
+            role: profile?.role ?? "amiga",
+            nameDisplay: profile?.nameDisplay ?? "full",
+          };
+          useAuth.setState({ user: restored, isAuthenticated: true });
+          // Touch lastActiveAt so this device shows online right away.
+          void upsertUserProfile(restored);
+        } catch (e) {
+          console.warn("[auth-sync] couldn't restore Firebase session", e);
+        }
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, []);
+}
+
+/** How long a persisted-but-unrefreshable session may keep the community
+ *  on the loading screen before we sign the store out to /login. */
+const SESSION_RESTORE_GRACE_MS = 12_000;
+
+/**
+ * Community layout gate: persisted `ayms-auth` is not enough. Wait until
+ * Supabase holds a live session (refreshing or re-minting the admin
+ * bridge when needed). If no valid session can be established, sign the
+ * store out so the layout can send the member to /login instead of
+ * rendering empty channels from anonymous RLS reads.
+ *
+ * Returns true when the layout may decide between the shell and /login.
+ * Stays false while a signed-in store is still restoring its session, so
+ * a valid cold load never bounces to /login.
+ */
+export function useCommunitySessionReady(): boolean {
+  const hydrated = useAuthHydrated();
+  const isAuthenticated = useAuth((s) => s.isAuthenticated);
+  const [ready, setReady] = useState(!useSupabaseBackend);
+
+  useEffect(() => {
+    if (!useSupabaseBackend) {
+      setReady(true);
+      return;
+    }
+    if (!hydrated) {
+      setReady(false);
+      return;
+    }
+    if (!isAuthenticated) {
+      setReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    let timer: number | undefined;
+    const startedAt = Date.now();
+
+    const attempt = async () => {
+      const ok = await ensureSupabaseSession();
+      if (cancelled) return;
+      if (ok) {
+        setReady(true);
         return;
       }
-      // The legacy server-side admin (id "admin") keeps its store identity
-      // even though a Firebase session runs under the admin@amigasymassocial.com
-      // account. That session exists ONLY to authorise Firestore writes —
-      // it must not replace the app's admin profile, because the roles
-      // store keys admin permissions off the literal id "admin".
-      if (state.user?.id === "admin") return;
-      // Firebase says we're signed in. If Zustand already has the
-      // same uid, don't clobber - the rest of the app may have
-      // already loaded extra fields that aren't in Firebase yet.
-      if (state.user?.id === fbUser.uid && state.isAuthenticated) return;
-
-      try {
-        const profile = await readUserProfile(fbUser.uid);
-        const today = new Date().toISOString().split("T")[0];
-        const restored: User = {
-          id: fbUser.uid,
-          name:
-            profile?.name ||
-            fbUser.displayName ||
-            fbUser.email?.split("@")[0] ||
-            "Amiga",
-          email: profile?.email || fbUser.email || "",
-          avatar: profile?.avatar ?? fbUser.photoURL ?? "",
-          bio: profile?.bio ?? "New amiga!",
-          location: profile?.location ?? "",
-          joinedDate: profile?.joinedDate ?? today,
-          role: profile?.role ?? "amiga",
-          nameDisplay: profile?.nameDisplay ?? "full",
-        };
-        useAuth.setState({ user: restored, isAuthenticated: true });
-        // Touch lastActiveAt so this device shows online right away.
-        void upsertUserProfile(restored);
-      } catch (e) {
-        console.warn("[auth-sync] couldn't restore Firebase session", e);
+      if (
+        hasPersistedSupabaseSession() &&
+        Date.now() - startedAt < SESSION_RESTORE_GRACE_MS
+      ) {
+        setReady(false);
+        timer = window.setTimeout(() => {
+          void attempt();
+        }, 1500);
+        return;
       }
-    });
+      expireStoreSession();
+      setReady(true);
+    };
 
-    return () => unsub();
-  }, []);
+    setReady(false);
+    void attempt();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [hydrated, isAuthenticated]);
+
+  return ready;
 }
 
 /**

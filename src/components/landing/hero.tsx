@@ -106,34 +106,23 @@ export function Hero() {
       {/* Content */}
       <div className="relative z-10 flex min-h-screen flex-col items-center justify-center px-4 py-28 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-5xl text-center">
-          <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <motion.div
-              initial={prefersReducedMotion ? false : { scale: 0.8, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.6, ease: [0.34, 1.56, 0.64, 1] }}
-              className="mx-auto mb-8 w-fit"
-            >
+          {/* LCP block: wordmark + headline must paint in the initial HTML.
+              Do not start these wrappers at opacity 0. */}
+          <div>
+            <div className="mx-auto mb-8 w-fit">
               <Image
                 src={settings.logoUrl}
                 alt={settings.siteName}
                 width={266}
                 height={192}
                 priority
+                sizes="(max-width: 640px) 176px, 208px"
                 className="mx-auto h-auto w-44 drop-shadow-[0_10px_30px_rgb(255_0_153/0.18)] sm:w-52"
               />
-            </motion.div>
+            </div>
 
             {/* Glass kicker pill */}
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: prefersReducedMotion ? 0 : 0.3 }}
-              className="pill-glass mx-auto mb-8 flex w-fit items-center gap-2.5 px-4 py-1.5"
-            >
+            <div className="pill-glass mx-auto mb-8 flex w-fit items-center gap-2.5 px-4 py-1.5">
               <span className="relative flex h-2 w-2" aria-hidden="true">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--magenta)] opacity-75" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--magenta)]" />
@@ -141,7 +130,7 @@ export function Hero() {
               <span className="eyebrow text-[var(--brand-pink)]" style={{ fontSize: "0.68rem" }}>
                 <EditableText as="span" id="home.hero.kicker">Community · Travel · Sisterhood</EditableText>
               </span>
-            </motion.div>
+            </div>
 
             <RotatingHeadline />
 
@@ -152,12 +141,7 @@ export function Hero() {
             </EditableText>
 
             {/* Floating glass stat chips */}
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: prefersReducedMotion ? 0 : 0.55 }}
-              className="mx-auto mt-8 flex max-w-xl flex-wrap items-center justify-center gap-3"
-            >
+            <div className="mx-auto mt-8 flex max-w-xl flex-wrap items-center justify-center gap-3">
               {stats.map((s) => (
                 <div
                   key={s.label}
@@ -167,15 +151,10 @@ export function Hero() {
                   <span className="text-xs font-medium uppercase tracking-[0.18em] text-ink-soft">{s.label}</span>
                 </div>
               ))}
-            </motion.div>
-          </motion.div>
+            </div>
+          </div>
 
-          <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: prefersReducedMotion ? 0 : 0.6, duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row"
-          >
+          <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
               href="/register"
               className={cn(
@@ -194,7 +173,7 @@ export function Hero() {
             >
               <EditableText as="span" id="home.hero.ctaSecondary">Learn More</EditableText>
             </a>
-          </motion.div>
+          </div>
 
           <motion.div
             initial={prefersReducedMotion ? false : { opacity: 0 }}
@@ -218,7 +197,7 @@ export function Hero() {
                       <span className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${item.gradientBack} shadow-[0_6px_18px_rgb(255_0_153/0.22)]`}>
                         <Icon className="h-6 w-6 text-white" aria-hidden="true" />
                       </span>
-                      <h3 className="font-display text-lg font-semibold text-ink">{item.enTitle}</h3>
+                      <h2 className="font-display text-lg font-semibold text-ink">{item.enTitle}</h2>
                       <p className="text-sm text-ink-soft">{item.enDesc}</p>
                     </div>
                   }
@@ -227,7 +206,7 @@ export function Hero() {
                       <span className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${item.gradientBack} shadow-[0_6px_18px_rgb(255_0_153/0.22)]`}>
                         <Icon className="h-6 w-6 text-white" aria-hidden="true" />
                       </span>
-                      <h3 className="font-display-italic text-lg text-[var(--brand-pink)]">{item.esTitle}</h3>
+                      <h2 className="font-display-italic text-lg text-[var(--brand-pink)]">{item.esTitle}</h2>
                       <p className="text-sm text-ink-soft">{item.esDesc}</p>
                     </div>
                   }

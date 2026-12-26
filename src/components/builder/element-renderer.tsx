@@ -9,6 +9,7 @@ import { RichTextStatic } from "@/components/inline/rich-text-static";
 import { uploadCmsMedia, toVideoEmbedUrl } from "@/lib/supabase-storage";
 import { OptimizedImg } from "@/lib/optimized-image";
 import { useImageCropper } from "@/components/admin/image-cropper";
+import { VideoEmbedFacade } from "@/components/builder/video-embed-facade";
 
 const NOISE_BG =
   "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='1'/%3E%3C/svg%3E\")";
@@ -328,15 +329,10 @@ export function ElementRenderer({ element, editable, onUpdate, onClick, isSelect
               {toVideoEmbedUrl(p.src as string) ? (
                 // YouTube / Vimeo embed
                 <div className="relative w-full overflow-hidden rounded-xl" style={{ aspectRatio: "16 / 9" }}>
-                  <iframe
-                    src={toVideoEmbedUrl(p.src as string) as string}
+                  <VideoEmbedFacade
+                    embedUrl={toVideoEmbedUrl(p.src as string) as string}
                     title={(p.alt as string) || "Embedded video"}
-                    className="absolute inset-0 h-full w-full"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowFullScreen
-                    // In the editor, don't let the iframe swallow clicks meant
-                    // to select the element.
-                    style={editable ? { pointerEvents: "none" } : undefined}
+                    inert={editable}
                   />
                 </div>
               ) : (
